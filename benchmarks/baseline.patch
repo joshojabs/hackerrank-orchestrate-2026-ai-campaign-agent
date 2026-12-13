@@ -1,0 +1,438 @@
+--- code/main.py
++++ code/main.py
+@@ -1,3 +1,4 @@
++import vision
+ import csv, json, sqlite3, re, math, os
+ from collections import defaultdict
+ from pathlib import Path
+@@ -5,8 +6,7 @@
+ from sklearn.feature_extraction.text import TfidfVectorizer
+ from scipy.stats import gamma
+ from fastapi import FastAPI, HTTPException
+-from fastapi.responses import FileResponse, Response
+-from functools import lru_cache
++from fastapi.responses import FileResponse
+ from media import DATA, inspect_media
+ 
+ HERE = Path(__file__).resolve().parent
+@@ -332,10 +332,7 @@
+         if cap:
+             refs[cap["limit_id"]] = cap["reason"]
+             notes.append(cap["reason"])
+-        if "trafficking handoff" in cap.get("reason", ""):
+-            import vision
+-
+-            vision.match(r)
++        vision.match(r)
+         for t in r["tests"]:
+             tests[t["comparison_id"]][t["arm_id"]].append((r, t))
+         if a["ad_source"] == "campaign" and a["campaign_id"] == q["campaign_id"]:
+@@ -574,36 +571,19 @@
+     return FileResponse(HERE / "index.html")
+ 
+ 
+-def version(path):
+-    stat = path.stat()
+-    return stat.st_ino, stat.st_mtime_ns, stat.st_size
+-
+-
+-@lru_cache(maxsize=1)
+-def output_index(stamp):
+-    with OUT.open(encoding="utf-8", newline="") as f:
+-        return {p["case_id"]: p for p in csv.DictReader(f)}
+-
+-
+-@lru_cache(maxsize=1)
+-def list_payload(stamp):
+-    index = output_index(stamp)
+-    items = [
+-        dict(
+-            **q,
+-            left=float(index[q["case_id"]]["unallocated_budget_usd"]),
+-            name=briefs[q["campaign_id"]].split("·")[0].strip("# "),
+-        )
+-        for q in requests
+-    ]
+-    return json.dumps(items, ensure_ascii=False, separators=(",", ":")).encode()
+-
+-
+ @app.get("/api/plans")
+ def listing():
+     if not OUT.exists():
+         raise HTTPException(404, "Run the batch first")
+-    return Response(list_payload(version(OUT)), media_type="application/json")
++    with OUT.open() as f:
++        return [
++            dict(
++                **q,
++                left=float(p["unallocated_budget_usd"]),
++                name=briefs[q["campaign_id"]].split("·")[0].strip("# "),
++            )
++            for q, p in zip(requests, csv.DictReader(f), strict=True)
++        ]
+ 
+ 
+ @app.get("/api/plans/{case_id}")
+@@ -628,7 +608,6 @@
+ 
+ 
+ def batch():
+-    import vision  # Batch runs always report vision usage.
+     with lock:
+         E.mkdir(exist_ok=True)
+         trace = E / "traces.jsonl"
+@@ -680,7 +659,6 @@
+         import media
+ 
+         ocr_count = media.ocr_count
+-
+         usage = (
+             vision.tokens,
+             vision.encode.cache_info().misses,
+@@ -707,85 +685,48 @@
+ 
+ from fastapi.responses import HTMLResponse
+ from fastapi import Query
+-
+-
+-def trace_file():
+-    return E / "traces.jsonl"
+-
+-
+-@lru_cache(maxsize=1)
+-def trace_index(stamp):
+-    # The batch writes traces in request order. Validate each ID on retrieval.
+-    positions = {}
+-    with trace_file().open("rb") as f:
+-        offset = 0
+-        for q, line in zip(requests, f, strict=True):
+-            positions[q["case_id"]] = offset
+-            offset += len(line)
+-    return positions
+-
+-
+-def validated(t, key, row):
+-    p = t["plan"]
+-    if p["case_id"] != key or t["request"]["case_id"] != key:
+-        raise HTTPException(503, "Trace order mismatch. Regenerate the batch.")
+-    t["csv_match"] = all(
+-        (json.loads(row[k]) == p[k] if k.endswith("_json") else str(p[k]) == row[k])
+-        for k in fields
+-    )
+-    t["verdict"] = evaluate(t)
++from functools import lru_cache
++
++@lru_cache(maxsize=2)
++def saved_run(version):
++    with OUT.open() as f:
++        rows_by_id = {r["case_id"]: r for r in csv.DictReader(f)}
++    result = {}
++    for line in (E / "traces.jsonl").read_text().splitlines():
++        t = json.loads(line)
++        p = t["plan"]
++        key = p["case_id"]
++        row = rows_by_id[key]
++        t["csv_match"] = all(
++            (json.loads(row[k]) == p[k] if k.endswith("_json") else str(p[k]) == row[k])
++            for k in fields
++        )
++        t["verdict"] = evaluate(t)
++        result[key] = t
++    return result
++
++def snapshot():
++    return saved_run((OUT.stat().st_mtime_ns,(E/"traces.jsonl").stat().st_mtime_ns))
++
++@app.get("/api/saved/{key}")
++def saved(key:str):
++    if key not in snapshot():
++        raise HTTPException(404)
++    return snapshot()[key]
++
++@app.get("/api/check/{key}")
++def check_case(key:str, limit:float=Query(default=None,ge=0,le=100)):
++    original=saved(key)
++    q=original["request"].copy()
++    if limit is not None:
++        q["secondary_limit_pct"]=str(limit)
++    t=plan(q)
++    t["verdict"]=evaluate(t)
++    t["matches"]=t["plan"]==original["plan"] and original["csv_match"]
+     return t
+-
+-
+-@lru_cache(maxsize=32)
+-def read_case(key, csv_stamp, trace_stamp):
+-    offset = trace_index(trace_stamp).get(key)
+-    if offset is None:
+-        raise HTTPException(404)
+-    with trace_file().open("rb") as f:
+-        f.seek(offset)
+-        return validated(json.loads(f.readline()), key, output_index(csv_stamp)[key])
+-
+-
+-def snapshot():
+-    rows_by_id = output_index(version(OUT))
+-    with trace_file().open("rb") as f:
+-        return {
+-            q["case_id"]: validated(
+-                json.loads(line), q["case_id"], rows_by_id[q["case_id"]]
+-            )
+-            for q, line in zip(requests, f, strict=True)
+-        }
+-
+-
+-@app.get("/api/saved/{key}")
+-def saved(key: str):
+-    return read_case(key, version(OUT), version(trace_file()))
+-
+-
+-@app.get("/api/check/{key}")
+-def check_case(key: str, limit: float = Query(default=None, ge=0, le=100)):
+-    original = saved(key)
+-    q = original["request"].copy()
+-    if limit is not None:
+-        q["secondary_limit_pct"] = str(limit)
+-    t = plan(q)
+-    t["verdict"] = evaluate(t)
+-    t["matches"] = t["plan"] == original["plan"] and original["csv_match"]
+-    return t
+-
+ 
+ @app.get("/review.html")
+ def offline():
+-    payload = json.dumps(
+-        dict(rows=json.loads(list_payload(version(OUT))), traces=snapshot()),
+-        ensure_ascii=False,
+-    ).replace("<", "\\u003c")
+-    html = (
+-        (HERE / "index.html")
+-        .read_text()
+-        .replace("const archive=null", "const archive=" + payload)
+-    )
+-    return HTMLResponse(
+-        html, headers={"Content-Disposition": "attachment; filename=Ledger-review.html"}
+-    )
++    payload=json.dumps(dict(rows=listing(),traces=snapshot()),ensure_ascii=False).replace("<","\\u003c")
++    html=(HERE/"index.html").read_text().replace("const archive=null","const archive="+payload)
++    return HTMLResponse(html,headers={"Content-Disposition":"attachment; filename=Ledger-review.html"})
+--- code/index.html
++++ code/index.html
+@@ -52,29 +52,11 @@
+  if(sim||!t.matches){add($('compare'),'p',t.plan.allocations_json.map(a=>a.ad_variant_id+' · '+t.records.find(r=>r.scope.scope_id===a.scope.scope_id).scope.region+' · '+money(a.allocation_usd)).join('  /  ')||'No placement qualifies.');evidence(t,$('compare'))}
+  }catch(e){if(token===seq)set('result',e.message)}finally{if(token===seq)$('run').disabled=$('simulate').disabled=false}
+ }
+-let timer;
+-function render(key){
+- clearTimeout(timer);
+- const f=$('filter').selectedIndex,needle=$('search').value.toLowerCase();
+- let selected,first,count=0;
+- for(const q of data){
+-  if(!q.button){
+-   const b=add($('list'),'button',q.name+'  ·  '+q.case_id);
+-   b.onclick=()=>show(q,b);
+-   q.button=b;q.searchText=(q.name+' '+q.case_id).toLowerCase();
+-  }
+-  const visible=q.searchText.includes(needle)&&(!f||(f===1?q.left>0:!q.left));
+-  if(q.button.hidden===visible)q.button.hidden=!visible;
+-  if(visible){count++;first??=q;if(key===q.case_id)selected=q}
+- }
+- set('count',count+' requests');
+- if(!first){seq++;active=null;document.querySelector('article').hidden=true;set('notice','No results. Clear search or change the budget filter.');return}
+- const next=selected||first;
+- if(next!==active||document.querySelector('article').hidden)next.button.click();
+-}
++function render(key){set('list','');let f=$('filter').selectedIndex,selected;for(const q of data.filter(q=>(q.name+' '+q.case_id).toLowerCase().includes($('search').value.toLowerCase())&&(!f||(f===1?q.left>0:!q.left)))){let b=add($('list'),'button',q.name+'  ·  '+q.case_id);b.onclick=()=>show(q,b);if(key===q.case_id)selected=b}
++set('count',$('list').childElementCount+' requests');if(!$('list').firstChild){seq++;document.querySelector('article').hidden=true;set('notice','No results. Clear search or change the budget filter.')}else (selected||$('list').firstChild).click()}
+ $('run').onclick=()=>check(false);$('simulate').onclick=()=>check(true);
+ $('demo').onclick=()=>{$('search').value='';$('filter').selectedIndex=0;render('case_37')};
+-$('search').oninput=()=>{clearTimeout(timer);timer=setTimeout(render,120)}; $('filter').onchange=()=>render();
++$('search').oninput=$('filter').onchange=()=>render();
+ if(archive){document.querySelectorAll('header a,#live').forEach(x=>x.hidden=true);add(document.querySelector('header'),'span','Offline · saved results')}
+ ;(async()=>{try{data=archive?archive.rows:await api('/api/plans');render(new URLSearchParams(location.search).get('case'))}catch(e){set('count','Unable to load plans. Refresh to retry.')}})()
+ </script></html>
+--- code/vision.py
++++ code/vision.py
+@@ -3,14 +3,13 @@
+ from tokenizers import Tokenizer
+ from pathlib import Path
+ from PIL import Image, ImageOps
+-from media import DATA, frame_bytes, decode_frame
++from media import DATA
+ import subprocess, io, re
+ from functools import lru_cache
+ 
+ root = Path(__file__).parent / "models"
+ opts = ort.SessionOptions()
+ opts.intra_op_num_threads = 2
+-opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
+ 
+ 
+ def model(name):
+@@ -50,7 +49,25 @@
+     ims = []
+     if path.endswith(".mp4"):
+         for ms in [start, (start + end) // 2, max(start, end - 150)]:
+-            raw = frame_bytes(f, ms) if ms == start else decode_frame(f, ms)
++            raw = subprocess.check_output(
++                [
++                    "ffmpeg",
++                    "-loglevel",
++                    "error",
++                    "-ss",
++                    str(ms / 1000),
++                    "-i",
++                    str(f),
++                    "-frames:v",
++                    "1",
++                    "-f",
++                    "image2pipe",
++                    "-vcodec",
++                    "png",
++                    "-",
++                ],
++                timeout=15,
++            )
+             if raw:
+                 ims.append(Image.open(io.BytesIO(raw)))
+     else:
+--- code/media.py
++++ code/media.py
+@@ -8,34 +8,6 @@
+ 
+ ocr_count = 0
+ 
+-
+-# Keep only recent lossless frames so OCR and CLIP can share a decode.
+-
+-def decode_frame(f, ms):
+-    raw = subprocess.check_output(
+-        [
+-            "ffmpeg",
+-            "-loglevel",
+-            "error",
+-            "-ss",
+-            str(ms / 1000),
+-            "-i",
+-            str(f),
+-            "-frames:v",
+-            "1",
+-            "-f",
+-            "image2pipe",
+-            "-vcodec",
+-            "ppm",
+-            "-",
+-        ],
+-        timeout=15,
+-    )
+-    return raw
+-
+-
+-# Only the opening frame is read by both consumers.
+-frame_bytes = lru_cache(maxsize=3)(decode_frame)
+ 
+ @lru_cache(None)
+ def inspect_media(path, ms=0):
+@@ -48,7 +20,25 @@
+         raise ValueError(path)
+     video = f.suffix == ".mp4"
+     if video:
+-        raw = frame_bytes(f, ms)
++        raw = subprocess.check_output(
++            [
++                "ffmpeg",
++                "-loglevel",
++                "error",
++                "-ss",
++                str(ms / 1000),
++                "-i",
++                str(f),
++                "-frames:v",
++                "1",
++                "-f",
++                "image2pipe",
++                "-vcodec",
++                "png",
++                "-",
++            ],
++            timeout=15,
++        )
+         if not raw:
+             return "Frame unavailable"
+         im = Image.open(BytesIO(raw))
+@@ -57,7 +47,7 @@
+     im = im.convert("RGB")
+     im.thumbnail((900, 900))
+     b = BytesIO()
+-    im.save(b, "PPM")
++    im.save(b, "PNG")
+     global ocr_count
+     ocr_count += 1
+     words = subprocess.check_output(
+--- code/test_agent.py
++++ code/test_agent.py
+@@ -62,59 +62,16 @@
+ 
+     def test_saved_dashboard(self):
+         from main import snapshot
+-
+         traces = snapshot()
+         self.assertEqual(set(traces), {q["case_id"] for q in requests})
+         self.assertTrue(all(t["csv_match"] for t in traces.values()))
+ 
+     def test_simulation_isolated(self):
+         from main import check_case, saved
+-
+-        q = next(
+-            q
+-            for q in requests
+-            if q["secondary_operator"] == "<=" and float(q["secondary_limit_pct"]) > 0
+-        )
++        q = next(q for q in requests if q["secondary_operator"]=="<=" and float(q["secondary_limit_pct"])>0)
+         key = q["case_id"]
+         before = deepcopy(saved(key))
+-        self.assertTrue(check_case(key, None)["matches"])
+-        simulated = check_case(key, 0)
+-        self.assertEqual(float(simulated["request"]["secondary_limit_pct"]), 0)
+-        self.assertEqual(before, saved(key))
+-
+-    def test_index_matches_full_replay(self):
+-        from main import snapshot, saved, read_case
+-
+-        for key, expected in snapshot().items():
+-            self.assertEqual(saved(key), expected)
+-        self.assertLessEqual(read_case.cache_info().currsize, 32)
+-
+-    def test_cache_invalidation(self):
+-        import main, tempfile
+-        from pathlib import Path
+-        from unittest.mock import patch
+-
+-        with tempfile.TemporaryDirectory() as tmp:
+-            out = Path(tmp) / "output.csv"
+-            out.write_bytes(OUT.read_bytes())
+-            with patch.object(main, "OUT", out):
+-                key = requests[0]["case_id"]
+-                self.assertTrue(main.saved(key)["csv_match"])
+-                rows = list(csv.DictReader(out.read_text().splitlines()))
+-                rows[0]["unallocated_budget_usd"] = "777.01"
+-                with out.open("w", newline="") as f:
+-                    writer = csv.DictWriter(f, fieldnames=fields)
+-                    writer.writeheader()
+-                    writer.writerows(rows)
+-                self.assertFalse(main.saved(key)["csv_match"])
+-                self.assertEqual(json.loads(main.listing().body)[0]["left"], 777.01)
+-
+-    def test_shared_frame_cache(self):
+-        from unittest.mock import patch
+-        from media import frame_bytes
+-
+-        with patch("media.subprocess.check_output", return_value=b"frame") as run:
+-            self.assertEqual(frame_bytes("test.mp4", 10), frame_bytes("test.mp4", 10))
+-            frame_bytes("test.mp4", 11)
+-            self.assertEqual(run.call_count, 2)
+-        frame_bytes.cache_clear()
++        self.assertTrue(check_case(key,None)["matches"])
++        simulated = check_case(key,0)
++        self.assertEqual(float(simulated["request"]["secondary_limit_pct"]),0)
++        self.assertEqual(before,saved(key))

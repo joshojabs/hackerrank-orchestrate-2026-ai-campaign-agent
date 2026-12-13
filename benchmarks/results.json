@@ -1,0 +1,212 @@
+{
+  "before": {
+    "web": {
+      "start_s": 3.2039812200000597,
+      "start_rss_KiB": 351548,
+      "first": {
+        "median_ms": 513.045,
+        "bytes": 13745,
+        "rss_KiB": 403716,
+        "logical_read_bytes": 10565256,
+        "cpu_s": 0.51
+      },
+      "list20": {
+        "median_ms": 45.172,
+        "bytes": 394191,
+        "rss_KiB": 404940,
+        "logical_read_bytes": 55608540,
+        "cpu_s": 0.91
+      },
+      "saved20": {
+        "median_ms": 1.954,
+        "bytes": 13745,
+        "rss_KiB": 404940,
+        "logical_read_bytes": 0,
+        "cpu_s": 0.03
+      },
+      "offline": {
+        "median_ms": 515.16,
+        "bytes": 8234011,
+        "rss_KiB": 430220,
+        "logical_read_bytes": 2789749,
+        "cpu_s": 0.49
+      },
+      "browser": {
+        "requests": 39,
+        "list_nodes": 14990,
+        "LayoutDuration": 381.82,
+        "ScriptDuration": 167.97,
+        "RecalcStyleDuration": 147.79,
+        "TaskDuration": 1191.71
+      },
+      "live": {
+        "median_ms": 429.508,
+        "bytes": 13743,
+        "rss_KiB": 432300,
+        "logical_read_bytes": 9154507,
+        "cpu_s": 0.11
+      }
+    },
+    "batch": {
+      "wall": 49.095919657000195,
+      "init": 2.660253575000297,
+      "parent_cpu_s_peak_KiB": [
+        43.516,
+        398808
+      ],
+      "children_cpu_s_largest_KiB": [
+        31.683,
+        383576
+      ],
+      "calls": {
+        "tesseract": 86,
+        "ffmpeg": 100
+      },
+      "seconds": {
+        "tesseract": 16.33308329599913,
+        "ffmpeg": 18.67797415499399
+      },
+      "pipe_bytes": {
+        "tesseract": 13274306,
+        "ffmpeg": 15747017
+      },
+      "duplicates": {
+        "ffmpeg": 20,
+        "tesseract": 4
+      }
+    }
+  },
+  "after": {
+    "web": {
+      "start_s": 1.6598495570001432,
+      "start_rss_KiB": 145508,
+      "first": {
+        "median_ms": 49.305,
+        "bytes": 13745,
+        "rss_KiB": 150328,
+        "logical_read_bytes": 10581640,
+        "cpu_s": 0.05
+      },
+      "list20": {
+        "median_ms": 1.319,
+        "bytes": 394191,
+        "rss_KiB": 151724,
+        "logical_read_bytes": 0,
+        "cpu_s": 0.03
+      },
+      "saved20": {
+        "median_ms": 1.915,
+        "bytes": 13745,
+        "rss_KiB": 151728,
+        "logical_read_bytes": 0,
+        "cpu_s": 0.03
+      },
+      "offline": {
+        "median_ms": 486.154,
+        "bytes": 8234347,
+        "rss_KiB": 157800,
+        "logical_read_bytes": 7794487,
+        "cpu_s": 0.46
+      },
+      "browser": {
+        "requests": 1,
+        "list_nodes": 0,
+        "LayoutDuration": 10.15,
+        "ScriptDuration": 5.24,
+        "RecalcStyleDuration": 7.49,
+        "TaskDuration": 181.34
+      },
+      "live": {
+        "median_ms": 383.528,
+        "bytes": 13743,
+        "rss_KiB": 159324,
+        "logical_read_bytes": 9985887,
+        "cpu_s": 0.03
+      }
+    },
+    "batch": {
+      "wall": 38.24624147200029,
+      "init": 2.032332681000298,
+      "parent_cpu_s_peak_KiB": [
+        14.1,
+        421868
+      ],
+      "children_cpu_s_largest_KiB": [
+        30.07,
+        414316
+      ],
+      "calls": {
+        "tesseract": 86,
+        "ffmpeg": 86
+      },
+      "seconds": {
+        "tesseract": 17.809729367000728,
+        "ffmpeg": 10.762872954000159
+      },
+      "pipe_bytes": {
+        "tesseract": 60489881,
+        "ffmpeg": 47434890
+      },
+      "duplicates": {
+        "ffmpeg": 6,
+        "tesseract": 4
+      }
+    }
+  },
+  "intermediate_batch": {
+    "wall": 44.657138467000095,
+    "init": 1.7627739360000305,
+    "parent_cpu_s_peak_KiB": [
+      39.493,
+      445404
+    ],
+    "children_cpu_s_largest_KiB": [
+      30.351,
+      437852
+    ],
+    "calls": {
+      "tesseract": 86,
+      "ffmpeg": 84
+    },
+    "seconds": {
+      "tesseract": 19.059643516000506,
+      "ffmpeg": 14.763328611999896
+    },
+    "pipe_bytes": {
+      "tesseract": 60489881,
+      "ffmpeg": 46462860
+    },
+    "duplicates": {
+      "tesseract": 4,
+      "ffmpeg": 4
+    }
+  },
+  "three_frame_trial": {
+    "wall": 41.9201714689998,
+    "init": 1.7701833109999825,
+    "parent_cpu_s_peak_KiB": [
+      16.112,
+      450564
+    ],
+    "children_cpu_s_largest_KiB": [
+      32.657,
+      435332
+    ],
+    "calls": {
+      "tesseract": 86,
+      "ffmpeg": 96
+    },
+    "seconds": {
+      "tesseract": 18.451038311997763,
+      "ffmpeg": 12.56600320799862
+    },
+    "pipe_bytes": {
+      "tesseract": 60489881,
+      "ffmpeg": 52727040
+    },
+    "duplicates": {
+      "ffmpeg": 16,
+      "tesseract": 4
+    }
+  }
+}

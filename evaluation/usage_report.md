@@ -1,0 +1,3 @@
+# Final batch usage
+
+500 scored requests. Local scikit-learn TF-IDF nearest-neighbor inference, 500 intent queries and 113 distinct experiment design queries. Local Tesseract English LSTM OCR, 77 image/frame calls. SciPy Gamma-Poisson estimates are analytic. No hosted API or generative language model calls. Local Xenova CLIP ViT-B/32 quantized ONNX: 44 text calls, 29 vision batches, 646 input text tokens, zero generated tokens. OCR and retrieval have no language-model tokens. Overall 646 text tokens, 1.292 per request, $0 total and $0 per request. Local compute excluded. Sample validation excluded.

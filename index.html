@@ -1,0 +1,478 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>Ledger • Budget review</title>
+<style>
+:root {
+  --ink: #18362f;
+  --muted: #537265;
+  --forest: #12392f;
+  --green: #318260;
+  --lime: #cefa89;
+  --paper: #ffffff;
+  --canvas: #f4f5ef;
+  --line: #dce2d9;
+  --soft-green: #ecf6df;
+  --amber: #745422;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--canvas);
+  color: var(--ink);
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 72px;
+  padding: 14px max(4%, 24px);
+  background: var(--forest);
+  color: white;
+  border-bottom: 1px solid rgba(255,255,255,.12);
+}
+
+header b {
+  margin-right: auto;
+  font-size: 23px;
+  letter-spacing: -1px;
+}
+
+header a,
+a {
+  color: #15372f;
+  text-decoration: none;
+  font-weight: 700;
+}
+
+header a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 8px 14px;
+  background: var(--lime);
+  border-radius: 7px;
+  font-size: 13px;
+}
+
+main {
+  width: min(1230px, 92%);
+  margin: 36px auto;
+  display: grid;
+  grid-template-columns: 275px minmax(0, 1fr);
+  gap: 32px;
+}
+
+aside,
+article,
+main > div {
+  min-width: 0;
+}
+
+aside {
+  position: sticky;
+  top: 20px;
+  align-self: start;
+  height: fit-content;
+}
+
+section,
+button,
+input,
+select,
+details {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+  color: inherit;
+}
+
+section,
+details {
+  margin: 14px 0;
+  padding: 16px;
+}
+
+button,
+input,
+select {
+  width: 100%;
+  margin: 3px 0;
+  padding: 12px;
+  font: inherit;
+  text-align: left;
+}
+
+button,
+summary {
+  cursor: pointer;
+}
+
+button {
+  transition: background .15s ease, border-color .15s ease, transform .15s ease;
+}
+
+button:hover,
+button.active {
+  background: #dff2d0;
+  border-color: #8bb985;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+summary:focus-visible,
+a:focus-visible {
+  outline: 3px solid rgba(49,130,96,.28);
+  outline-offset: 2px;
+}
+
+h1 {
+  margin: 8px 0;
+  font: 40px/1.08 Georgia, serif;
+  letter-spacing: -1.5px;
+}
+
+h2 {
+  margin: 0 0 9px;
+  font-size: 16px;
+}
+
+small {
+  color: var(--muted);
+}
+
+nav,
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+header nav {
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+#list {
+  height: 68vh;
+  margin-top: 8px;
+  overflow: auto;
+  padding-right: 4px;
+}
+
+#list button {
+  min-height: 62px;
+  border-color: transparent;
+  border-bottom-color: var(--line);
+  border-radius: 0;
+  background: transparent;
+  line-height: 1.35;
+}
+
+#list button:hover,
+#list button.active {
+  border-radius: 8px;
+  border-color: #8bb985;
+  background: #dff2d0;
+}
+
+progress {
+  width: 100%;
+  height: 16px;
+  accent-color: var(--green);
+}
+
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 13px/1.6 monospace;
+}
+
+summary {
+  font-weight: 700;
+}
+
+p {
+  overflow-wrap: anywhere;
+}
+
+#verdict {
+  color: var(--amber);
+  font-size: 13px;
+}
+
+strong {
+  font-size: 24px;
+}
+
+#run {
+  background: #163f34;
+  color: white;
+}
+
+#check {
+  background: var(--soft-green);
+}
+
+#check input {
+  width: 95px;
+  padding: 9px;
+}
+
+.entry {
+  padding: 13px 0;
+  border-top: 1px solid #dfe6db;
+  overflow-wrap: anywhere;
+}
+
+.entry small {
+  display: block;
+}
+
+#result {
+  min-height: 24px;
+  margin: 8px 0;
+  font-weight: 700;
+}
+
+#demo {
+  background: #dff2d0;
+}
+
+button:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+}
+
+#compare {
+  color: #345c4a;
+}
+
+#compare p {
+  margin: 6px 0;
+}
+
+article[hidden] {
+  display: none;
+}
+
+.assetgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(235px, 100%), 1fr));
+  gap: 16px;
+}
+
+.assetgrid > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: 12px;
+  border: 1px solid #e3e8df;
+  border-radius: 8px;
+  background: #fbfcf8;
+}
+
+.assetgrid video,
+.assetgrid img {
+  display: block;
+  width: 100%;
+  max-height: 340px;
+  margin: 8px 0;
+  object-fit: contain;
+  background: #132f26;
+  border-radius: 6px;
+}
+
+.assetgrid small,
+.assetgrid a {
+  display: block;
+}
+
+.assetgrid a {
+  padding: 5px 0;
+  background: transparent;
+  color: #246349;
+}
+
+#findings b {
+  color: #80501f;
+}
+
+@media (max-width: 720px) {
+  header {
+    flex-wrap: wrap;
+  }
+
+  main {
+    width: 92%;
+    margin: 24px auto;
+    display: block;
+  }
+
+  aside {
+    position: static;
+  }
+
+  #list {
+    height: 150px;
+  }
+
+  article {
+    margin-top: 26px;
+  }
+
+  h1 {
+    font-size: 32px;
+  }
+}
+</style>
+<header>
+  <b>◩ &nbsp;Ledger</b>
+  <nav aria-label="Page actions">
+    <a href="/review.html">Offline review</a>
+    <a href="/output.csv">↓ Export CSV</a>
+  </nav>
+</header>
+<main>
+  <aside>
+    <button id=demo>Load validation example</button>
+    <h2 id=count>Loading requests…</h2>
+    <input id=search placeholder="Find client or case" aria-label="Search">
+    <select id=filter aria-label="Filter">
+      <option>All budgets</option>
+      <option>With funds held</option>
+      <option>Fully allocated</option>
+      <option>Needs review</option>
+    </select>
+    <div id=list></div>
+  </aside>
+<div><p id=notice role=status></p><article hidden aria-live=polite><small id=meta></small><h1 id=title></h1><p id=question></p><section><nav><div>Allocated<br><strong id=spend></strong></div><div>Held back<br><strong id=held></strong></div></nav><progress id=bar></progress><div id=items></div></section><section id=assets></section><div id=findings></div><section id=check><h2>Validate this decision</h2><div id=checks></div><div id=live><button id=run>Re-run agent and compare with CSV</button><div id=result role=status></div><label>Try a different limit (%) <input type=number id=limit min=0 max=100 step=any></label><button id=simulate>Simulate limit change</button><small>Simulations leave the saved plan and CSV unchanged.</small><div id=compare></div></div></section><section><h2>How the ads compare</h2><div id=metrics></div></section><section><h2>Decision</h2><p id=why></p><div id=verdict></div></section><div id=details></div></article></div></main>
+<script>
+const archive=null;
+const $=id=>document.getElementById(id),money=n=>Number(n).toLocaleString('en-US',{style:'currency',currency:'USD'}),set=(id,v)=>$(id).textContent=v;
+let data=[],active,seq=0,queue=new Set();
+function add(parent,tag,text){let e=document.createElement(tag);e.textContent=text;parent.append(e);return e}
+async function api(path){let r=await fetch(path);if(!r.ok)throw Error('Request failed ('+r.status+')');return r.json()}
+function showAssets(t){
+ const root=$('assets');root.replaceChildren()
+ add(root,'h2','Original ads & delivery windows')
+ if(archive)add(root,'p','Open the live dashboard to play the original media. This offline copy contains the captions and timing only.')
+ const grid=add(root,'div','');grid.className='assetgrid'
+ for(const r of t.records){
+  const box=add(grid,'div',''),a=r.ad,id=r.delivery.delivery_id
+  const arms=r.tests.map(x=>x.arm_id).join(', ')
+  add(box,'b',[arms,a.ad_id,r.scope.region].filter(Boolean).join(' · '))
+  add(box,'small',id+' · '+r.scope.channel)
+  const start=Math.min(...r.segments.map(x=>x.segment_start_ms))/1000
+  const end=Math.max(...r.segments.map(x=>x.segment_end_ms))/1000
+  const bounded=Number.isFinite(start)&&end>start
+  if(bounded)add(box,'p','Played '+start+'–'+end+' s')
+  const files=(a.media_path||'').split(/\r?\n/).filter(Boolean)
+  if(!files.length)add(box,'small','No linked media')
+  if(!archive)files.forEach((path,i)=>{
+   const url='/api/media/'+encodeURIComponent(t.request.case_id)+'/'+encodeURIComponent(id)+'/'+i
+   if(path.toLowerCase().endsWith('.mp4')){
+    const v=add(box,'video','');v.controls=true;v.playsInline=true;v.preload='metadata'
+    v.setAttribute('aria-label',a.ad_id+' original video')
+    v.src=url+(bounded?'#t='+start+','+end:'')
+    if(bounded){
+     v.ontimeupdate=()=>{if(v.currentTime>=end&&!v.paused)v.pause()}
+     const replay=add(box,'button','Replay '+start+'–'+end+' s')
+     replay.onclick=()=>{v.currentTime=start;v.play().catch(()=>window.open(url,'_blank','noopener'))}
+    }
+   }else{
+    const img=add(box,'img','');img.alt=a.ad_id+' · original image '+(i+1);img.loading='lazy';img.src=url
+   }
+   const link=add(box,'a','Open original '+(files.length>1?i+1:'')+' ↗')
+   link.href=url;link.target='_blank';link.rel='noopener'
+  })
+  add(box,'p',a.ad_copy||'No catalog copy')
+  add(box,'small',a.cta?'CTA · '+a.cta:'No CTA button')
+  if(r.limit.reason){const d=add(box,'details','');add(d,'summary','Placement terms');add(d,'p',r.limit.reason)}
+ }
+ const panels=$('findings');panels.replaceChildren()
+ for(const c of t.plan.comparisons_json){
+  const block=add(panels,'section','')
+  if(c.status==='analyzed'){
+   add(block,'h2','Completed comparison · '+c.comparison_id)
+   for(const item of c.varied)add(block,'p',item)
+   add(block,'p',c.finding)
+  }else{
+   add(block,'h2','Proposed test · '+c.varied.join(', '))
+   add(block,'b',c.recommendation)
+   add(block,'p',c.arms[1])
+   add(block,'small','Keep fixed · '+c.held_fixed.join(' · '))
+  }
+ }
+}
+
+function evidence(t,target){
+ const p=t.plan,q=t.request;
+ for(const m of p.decision_metrics_json){
+  const match=i=>i.ad_variant_id===m.ad_variant_id&&i.scope.scope_id===m.scope.scope_id;
+  const r=t.records.find(i=>i.ad.ad_id===m.ad_variant_id&&i.scope.scope_id===m.scope.scope_id);
+  const a=p.allocations_json.find(match),s=m.secondary,v=m.primary;
+  const e=add(target,'div','');e.className='entry';
+  add(e,'b',m.ad_variant_id+' · '+r.scope.region+' · '+(a?money(a.allocation_usd):'Unfunded'));
+  add(e,'div',v.name.replaceAll('_',' ')+' · '+(v.value==null?v.status:v.unit==='USD'?money(v.value):v.value)+'  ('+money(m.spend_usd)+' spent, '+(m.outcomes??'unknown')+' outcomes)');
+  add(e,'div',s.name.replaceAll('_',' ')+' · '+(s.value==null?s.status:m.numerator+' / '+m.denominator+' = '+s.value.toFixed(2)+'%')+' · '+(s.meets_limit==null?'Unresolved':s.meets_limit?'Pass':'Fail')+' ('+s.operator+' '+s.limit+'%)');
+  add(e,'small',[(r.assessment?.rejections||[]).join(', ')|| (a?'Funded':'Eligible but lower priority or no room left'),r.scope.scope_id,'Scope cap '+(r.scope.max_spend_usd==null?'unspecified':money(r.scope.max_spend_usd)),r.limit.max_spend_usd!=null?'Ad cap '+money(r.limit.max_spend_usd):''].filter(Boolean).join(' · '));
+  add(e,'small',t.records.filter(i=>i.ad.ad_id===m.ad_variant_id&&i.scope.scope_id===m.scope.scope_id).map(i=>[i.delivery.delivery_id,i.outcome.report_id,i.secondary.report_id].filter(Boolean).join(' · ')).join(' / '));
+ }
+}
+async function show(q,b){
+ const token=++seq;active=q;document.querySelectorAll('#list button').forEach(x=>x.classList.toggle('active',x===b));
+ document.querySelector('article').hidden=true;set('notice','Loading saved evidence…');
+ try{
+ const t=archive?archive.traces[q.case_id]:await api('/api/saved/'+q.case_id);if(token!==seq)return;
+ const p=t.plan;set('meta',q.case_id+'   /   As of '+q.as_of);set('title',q.name);set('question',q.question);set('spend',money(q.budget_usd-q.left));set('held',money(q.left));$('bar').value=1-q.left/q.budget_usd;set('why',p.rationale);set('verdict',t.verdict);
+ for(const k of ['items','details','metrics','result','compare','checks'])set(k,'');
+ for(const a of p.allocations_json){const s=t.records.find(r=>r.scope.scope_id===a.scope.scope_id).scope;add($('items'),'p',[a.ad_variant_id,s.region,s.channel,money(a.allocation_usd)].join('   ·   '))}
+ const total=p.allocations_json.reduce((n,a)=>n+a.allocation_usd,0);
+ add($('checks'),'p',(Math.abs(total+p.unallocated_budget_usd-q.budget_usd)<.005?'✓ Balanced':'Mismatch')+' · '+money(total)+' funded + '+money(p.unallocated_budget_usd)+' held = '+money(q.budget_usd)+' budget');
+ add($('checks'),'p',(t.csv_match?'✓ All eight CSV fields match the saved run.':'CSV mismatch detected.')+' '+t.verdict);
+ $('limit').value=q.secondary_limit_pct;$('run').disabled=$('simulate').disabled=false;
+ evidence(t,$('metrics'));showAssets(t);
+ for(const [label,v] of Object.entries({'Tests and comparisons':p.comparisons_json,'Creative direction':p.creative_recommendations_json,'Evidence':p.evidence_refs_json,'Client brief':t.brief,'Raw decision metrics':p.decision_metrics_json})){let d=add($('details'),'details','');add(d,'summary',label);add(d,'pre',typeof v==='string'?v:JSON.stringify(v,null,2))}
+ document.querySelector('article').hidden=false;set('notice','')
+ }catch(e){if(token===seq)set('notice','Could not load this case. '+e.message+' · Retry by selecting it again.')}
+}
+async function check(sim){
+ const token=seq,q=active;
+ if(sim&&(!$('limit').value||!$('limit').reportValidity()))return;
+ const value=$('limit').value;
+ $('run').disabled=$('simulate').disabled=true;set('result','Running against source records…');set('compare','');
+ try{const t=await api('/api/check/'+q.case_id+(sim?'?limit='+encodeURIComponent(value):''));if(token!==seq)return;
+ set('result',sim?'At '+value+'% · '+money(q.budget_usd-t.plan.unallocated_budget_usd)+' funded · '+money(t.plan.unallocated_budget_usd)+' held':t.matches?'✓ Live run matches all eight CSV fields.':'Live run differs from the CSV.');
+ if(sim||!t.matches){add($('compare'),'p',t.plan.allocations_json.map(a=>a.ad_variant_id+' · '+t.records.find(r=>r.scope.scope_id===a.scope.scope_id).scope.region+' · '+money(a.allocation_usd)).join('  /  ')||'No placement qualifies.');evidence(t,$('compare'))}
+ }catch(e){if(token===seq)set('result',e.message)}finally{if(token===seq)$('run').disabled=$('simulate').disabled=false}
+}
+let timer;
+function render(key){
+ clearTimeout(timer);
+ const f=$('filter').selectedIndex,needle=$('search').value.toLowerCase();
+ let selected,first,count=0;
+ for(const q of data){
+  if(!q.button){
+   const b=add($('list'),'button',q.name+'  ·  '+q.case_id);
+   b.onclick=()=>show(q,b);
+   q.button=b;q.searchText=(q.name+' '+q.case_id).toLowerCase();
+  }
+  const visible=q.searchText.includes(needle)&&(!f||(f===3?queue.has(q.case_id):f===1?q.left>0:!q.left));
+  if(q.button.hidden===visible)q.button.hidden=!visible;
+  if(visible){count++;first??=q;if(key===q.case_id)selected=q}
+ }
+ set('count',count+' requests');
+ if(!first){seq++;active=null;document.querySelector('article').hidden=true;set('notice','No results. Clear search or change the budget filter.');return}
+ const next=selected||first;
+ if(next!==active||document.querySelector('article').hidden)next.button.click();
+}
+$('run').onclick=()=>check(false);$('simulate').onclick=()=>check(true);
+$('demo').onclick=()=>{$('search').value='';$('filter').selectedIndex=0;render('case_37')};
+$('search').oninput=()=>{clearTimeout(timer);timer=setTimeout(render,120)}; $('filter').onchange=()=>render();
+if(archive){document.querySelectorAll('header a,#live').forEach(x=>x.hidden=true);add(document.querySelector('header'),'span','Offline · saved results')}
+;(async()=>{try{const [rows,ids]=archive?[archive.rows,Object.keys(archive.traces).filter(k=>archive.traces[k].verdict.startsWith('REVIEW'))]:await Promise.all([api('/api/plans'),api('/api/review-queue')]);data=rows;queue=new Set(ids);if(location.search.includes('review=1'))$('filter').selectedIndex=3;render(new URLSearchParams(location.search).get('case'))}catch(e){set('count','Unable to load plans. Refresh to retry.')}})()
+</script></html>
