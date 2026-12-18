@@ -436,7 +436,7 @@ async function show(q,b){
  add($('checks'),'p',(t.csv_match?'✓ All eight CSV fields match the saved run.':'CSV mismatch detected.')+' '+t.verdict);
  $('limit').value=q.secondary_limit_pct;$('run').disabled=$('simulate').disabled=false;
  evidence(t,$('metrics'));showAssets(t);
- for(const [label,v] of Object.entries({'Tests and comparisons':p.comparisons_json,'Creative direction':p.creative_recommendations_json,'Evidence':p.evidence_refs_json,'Client brief':t.brief,'Raw decision metrics':p.decision_metrics_json})){let d=add($('details'),'details','');add(d,'summary',label);add(d,'pre',typeof v==='string'?v:JSON.stringify(v,null,2))}
+ for(const [label,v] of Object.entries({'Instruction model':t.model_events||[],'Dependency warnings':t.degraded||[],'Agent actions':t.agent_steps,'Tests and comparisons':p.comparisons_json,'Creative direction':p.creative_recommendations_json,'Evidence':p.evidence_refs_json,'Client brief':t.brief,'Raw decision metrics':p.decision_metrics_json})){let d=add($('details'),'details','');add(d,'summary',label);add(d,'pre',typeof v==='string'?v:JSON.stringify(v,null,2))}
  document.querySelector('article').hidden=false;set('notice','')
  }catch(e){if(token===seq)set('notice','Could not load this case. '+e.message+' · Retry by selecting it again.')}
 }
@@ -447,6 +447,7 @@ async function check(sim){
  $('run').disabled=$('simulate').disabled=true;set('result','Running against source records…');set('compare','');
  try{const t=await api('/api/check/'+q.case_id+(sim?'?limit='+encodeURIComponent(value):''));if(token!==seq)return;
  set('result',sim?'At '+value+'% · '+money(q.budget_usd-t.plan.unallocated_budget_usd)+' funded · '+money(t.plan.unallocated_budget_usd)+' held':t.matches?'✓ Live run matches all eight CSV fields.':'Live run differs from the CSV.');
+ if(t.model_events?.length||t.degraded?.length){const d=add($('compare'),'details','');add(d,'summary','Live model decisions and warnings');add(d,'pre',JSON.stringify({decisions:t.model_events,warnings:t.degraded},null,2))}
  if(sim||!t.matches){add($('compare'),'p',t.plan.allocations_json.map(a=>a.ad_variant_id+' · '+t.records.find(r=>r.scope.scope_id===a.scope.scope_id).scope.region+' · '+money(a.allocation_usd)).join('  /  ')||'No placement qualifies.');evidence(t,$('compare'))}
  }catch(e){if(token===seq)set('result',e.message)}finally{if(token===seq)$('run').disabled=$('simulate').disabled=false}
 }

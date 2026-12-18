@@ -77,8 +77,12 @@ class AgentTests(unittest.TestCase):
         )
         key = q["case_id"]
         before = deepcopy(saved(key))
-        self.assertTrue(check_case(key, None)["matches"])
-        simulated = check_case(key, 0)
+        from unittest.mock import patch
+
+        mode = "instruction" if before.get("model_events") else "baseline"
+        with patch.dict("os.environ", LEDGER_MODE=mode):
+            self.assertTrue(check_case(key, None)["matches"])
+            simulated = check_case(key, 0)
         self.assertEqual(float(simulated["request"]["secondary_limit_pct"]), 0)
         self.assertEqual(before, saved(key))
 

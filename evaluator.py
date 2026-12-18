@@ -15,7 +15,8 @@ def _evaluate(t):
     p = t["plan"]
     rs = t["records"]
     issues = []
-    review = []
+    audit_actions(t, issues)
+    review = list(t.get("degraded", []))
     refs = {r["source_id"]: r["detail"] for r in p["evidence_refs_json"]}
     if q["campaign_id"] not in t["brief"] or not rs:
         issues.append("brief or evidence missing")
@@ -257,12 +258,11 @@ def audit_unit(q, aid, limit):
             tokens = prefix[-1].strip().split()
             if tokens and (len(tokens) == 1 or tokens[1].lower() == "per"):
                 quotes.add(Decimal(tokens[0]))
-    if not quotes:
-        note = limit.get("reason", "").lower()
-        for part in note.split("contribution")[1:]:
-            match = re.match(r"\s*(?:is\s*)?\$(\d+(?:\.\d+)?)", part)
-            if match:
-                quotes.add(Decimal(match[1]))
+    note = limit.get("reason", "").lower()
+    for part in note.split("contribution")[1:]:
+        match = re.match(r"\s*(?:is\s*)?\$(\d+(?:\.\d+)?)", part)
+        if match:
+            quotes.add(Decimal(match[1]))
     if not quotes and q.get("outcome_value_usd") not in (None, ""):
         quotes.add(Decimal(str(q["outcome_value_usd"])))
     if len(quotes) != 1:
@@ -318,6 +318,16 @@ def audit_economics(q, p, groups, issues):
             Decimal(str(primary["value"])) - net
         ) > Decimal("0.000001"):
             issues.append("net value arithmetic")
+        if any(
+            item.get("media_error")
+            and "trafficking handoff" in item["limit"].get("reason", "")
+            and item["scope"]["scope_id"] == key[1]
+            for items in groups.values()
+            for item in items
+        ):
+            if key in funded:
+                issues.append("missing visual clearance")
+            continue
         if not s["eligible"] or spend <= 0:
             continue
         if any(
@@ -476,7 +486,7 @@ def audit_test_cost(q, p, rs, issues):
     prices = set()
     fees = set()
     for amount, description in re.findall(r"\$(\d+(?:\.\d+)?)([^.$]+)", text):
-        if re.match(r"\s+(?:of media )?(?:per arm|for each arm)", description, re.I):
+        if re.match(r"[ -]+(?:of media )?(?:per|for each)[ -]arm\b", description, re.I):
             prices.add(float(amount))
         if re.match(r"\s+(?:once|setup fee)", description, re.I):
             fees.add(float(amount))
@@ -545,3 +555,179 @@ def audit_review(q, p, records, issues):
             c["held_fixed"]
         ):
             issues.append("uncontrolled crop")
+
+
+def audit_actions(t, issues):
+    """Validate tool provenance and replay the order of funded placements."""
+    steps = t["agent_steps"]
+    actions = [s["action"] for s in steps]
+    if (
+        len(set(actions)) != len(actions)
+        or actions[-2] != "rank"
+        or actions[-1] not in ("rollout", "experiment")
+    ):
+        issues.append("invalid decision sequence")
+    tools = {s["action"]: s for s in steps}
+    for s in steps:
+        if s["action"] == "rank":
+            continue
+        scores = s["scores"]
+        if not all(math.isfinite(x) for x in scores.values()) or scores[
+            s["action"]
+        ] != max(scores.values()):
+            issues.append("unsupported model choice")
+    records = t["records"]
+    for name, key, field in (
+        ("outcomes", "outcome", "report_id"),
+        ("guardrail", "secondary", "report_id"),
+        ("terms", "limit", "limit_id"),
+    ):
+        seen = set(tools[name]["sources"])
+        if any(r[key] and r[key][field] not in seen for r in records):
+            issues.append("missing tool source")
+    history = {v["report_id"] for r in records for v in r["history"]}
+    reported = set(tools["outcomes"]["sources"]) | set(
+        tools.get("funnel", {}).get("sources", [])
+    )
+    if history != reported:
+        issues.append("outcome provenance mismatch")
+    if "finish" in actions and actions[-3] != "finish":
+        issues.append("tool use after decision")
+    if set(tools["comparisons"]["sources"]) != {
+        test["comparison_id"] for r in records for test in r["tests"]
+    }:
+        issues.append("comparison trace mismatch")
+    if set(tools.get("media", {}).get("sources", [])) != {
+        r["delivery"]["delivery_id"] for r in records if "ocr" in r or "visual" in r
+    }:
+        issues.append("media trace mismatch")
+    proposed = any(c["status"] == "proposed" for c in t["plan"]["comparisons_json"])
+    if proposed and actions[-1] != "experiment" and not steps[-1]["policy_reasons"]:
+        issues.append("unexplained experiment override")
+    if (
+        proposed
+        and not steps[-1]["policy_reasons"]
+        and "intent_check" in steps[-1]
+        and steps[-1]["intent_check"]["action"] != "experiment"
+    ):
+        issues.append("unsupported discretionary test")
+    if proposed != steps[-1]["proposed"]:
+        issues.append("experiment trace mismatch")
+    ranked = tools["rank"]["candidates"]
+
+    def key(a):
+        return a["ad_variant_id"], a["scope"]["scope_id"]
+
+    eligible = {
+        (r["ad"]["ad_id"], r["scope"]["scope_id"])
+        for r in records
+        if "assessment" in r and not r["assessment"]["rejections"]
+    }
+    if set(map(key, ranked)) != eligible or len(ranked) != len(eligible):
+        issues.append("candidate set mismatch")
+    if any(not math.isfinite(a["utility"]) for a in ranked) or any(
+        a["utility"] < b["utility"] for a, b in zip(ranked, ranked[1:])
+    ):
+        issues.append("invalid ranking")
+    if "model_events" in t:
+        for item in records:
+            if (
+                "trafficking handoff" in item["limit"].get("reason", "")
+                and "visual" not in item
+            ):
+                if any(
+                    a["scope"]["scope_id"] == item["scope"]["scope_id"]
+                    for a in t["plan"]["allocations_json"]
+                ):
+                    issues.append("unverified placement funded")
+    events = t.get("model_events", [])
+    if any(step.get("mandatory") for step in steps) and not t.get("degraded"):
+        recorded = [
+            event["choice"]
+            for event in events
+            if not event["task"].startswith("Select the best eligible")
+        ]
+        executed = [
+            step["action"]
+            for step in steps
+            if not step.get("mandatory") and step["action"] != "rank"
+        ]
+        if recorded != executed or len(events) != len(executed) + bool(ranked):
+            issues.append("incomplete instruction trace")
+    for event in events:
+        scores = event["scores"]
+        if (
+            set(scores) != set(event["options"])
+            or not all(math.isfinite(x) for x in scores.values())
+            or event["choice"] != max(scores, key=scores.get)
+        ):
+            issues.append("invalid model decision")
+        if event["task"].startswith("Select the best eligible"):
+            expected_count = (
+                1 if tools["rank"]["method"] == "economic" else min(26, len(ranked))
+            )
+            if list(scores) != [str(j) for j in range(expected_count)]:
+                issues.append("invalid candidate menu")
+            i = int(event["choice"])
+            if not 0 <= i < len(ranked) or (
+                i and tools["rank"]["method"] == "economic"
+            ):
+                issues.append("invalid model lead")
+            else:
+                if tools["rank"]["method"] != "economic":
+                    ranked = [ranked[i], *ranked[:i], *ranked[i + 1 :]]
+
+    def replay(order):
+        left = round(float(t["request"]["budget_usd"]) * 100)
+        used = defaultdict(int)
+        expected = []
+        yields = []
+        for a in order:
+            aid, sid = key(a)
+            r = next(
+                r
+                for r in records
+                if r["scope"]["scope_id"] == sid
+                and r["ad"]["ad_id"] == aid
+                and "assessment" in r
+            )
+            cap = r["scope"]["max_spend_usd"]
+            amount = min(
+                left,
+                round(100 * r["assessment"]["room"]),
+                round(100 * cap) - used[sid] if cap is not None else left,
+            )
+            if amount > 0:
+                if tools["rank"]["method"] == "posterior":
+                    observed = [
+                        v
+                        for v in records
+                        if v["ad"]["ad_id"] == aid and v["scope"]["scope_id"] == sid
+                    ]
+                    rate = sum(v["outcome"]["count"] for v in observed) / sum(
+                        v["delivery"]["spend_usd"] for v in observed
+                    )
+                    yields.append(rate * (amount / 100))
+                expected.append((key(a), amount))
+                used[sid] += amount
+                left -= amount
+                question = t["request"]["question"].lower()
+                if "no partial" in question or "full-budget alternatives" in question:
+                    break
+        return expected, math.fsum(yields)
+
+    expected, projected = replay(ranked)
+    original, baseline = replay(tools["rank"]["candidates"])
+    check = tools["rank"].get("yield_check")
+    if ranked is not tools["rank"]["candidates"] or check:
+        if check != dict(
+            original=baseline, proposed=projected, accepted=projected >= baseline
+        ):
+            issues.append("invalid allocation yield check")
+        if projected < baseline:
+            expected = original
+    if expected != [
+        (key(a), round(a["allocation_usd"] * 100))
+        for a in t["plan"]["allocations_json"]
+    ]:
+        issues.append("allocation diverges from ranked evidence")
