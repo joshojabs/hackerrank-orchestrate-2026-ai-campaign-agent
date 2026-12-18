@@ -1,7 +1,7 @@
 import planner
 from review import outcome_summary
 from review import cta, window, comparison_source, contrast, test_verdict
-from decisions import price, experiment
+from decisions import price, experiment, experiment_requirements, creative_context
 import csv, json, sqlite3, re, math, os
 from collections import defaultdict
 from pathlib import Path
@@ -316,7 +316,9 @@ def describe(m):
 
 
 def feasibility(test, text, left, q):
-    m = re.search(r"\$(\d+(?:\.\d+)?) (?:of media )?(?:per|for each) arm", text)
+    m = re.search(
+        r"\$(\d+(?:\.\d+)?)[ -]+(?:of media )?(?:per|for each)[ -]arm\b", text, re.I
+    )
     if not m:
         slots = re.findall(r"(\w+) costs \$(\d+) total, needs (\d+)([^.]+)", text)
         start = re.search(r"Start ([A-Z][a-z]+ \d+)", text)
@@ -390,6 +392,29 @@ def feasibility(test, text, left, q):
             )
     if need and avail:
         test.update(sample_sufficient=int(need[1]) <= int(avail[1]))
+
+
+def allocate(order, budget, block):
+    """Compare complete feasible bookings, including shared inventory and holdback."""
+    remaining = round(budget * 100)
+    used = defaultdict(int)
+    bookings = []
+    for candidate in order:
+        score, key, room, r, m = candidate
+        sid = key["scope"]["scope_id"]
+        cap = r["scope"]["max_spend_usd"]
+        available = remaining if cap is None else round(cap * 100) - used[sid]
+        amount = min(round(room * 100), remaining, available)
+        if amount <= 0 or (block and amount < round(room * 100)):
+            continue
+        used[sid] += amount
+        remaining -= amount
+        bookings.append((candidate, amount / 100))
+        if block or not remaining:
+            break
+    return bookings, math.fsum(
+        c[0] if block else c[0] * amount for c, amount in bookings
+    )
 
 
 def plan(q):
@@ -569,18 +594,19 @@ def plan(q):
             reasons.append(f"{aid} in {s['region']}: " + ", ".join(fails) + ".")
         else:
             choices.append((score, key, room, r, m))
-    used = defaultdict(float)
     fixed = block or objective == "net_value"
     ranked = agent.rank(choices, fixed, steps)
-    for score, key, room, r, m in brain.choose_lead(ranked, fixed):
-        if left <= 0:
-            break
-        sid = key["scope"]["scope_id"]
-        ceiling = r["scope"]["max_spend_usd"]
-        amount = min(room, left, (ceiling if ceiling != None else budget) - used[sid])
-        if amount <= 0:
-            continue
-        used[sid] += amount
+    proposal = brain.choose_lead(ranked, fixed)
+    bookings, forecast = allocate(ranked, budget, block)
+    if proposal is not ranked and not fixed:
+        alternative, projected = allocate(proposal, budget, block)
+        accepted = projected >= forecast
+        steps[-1]["yield_check"] = dict(
+            original=forecast, proposed=projected, accepted=accepted
+        )
+        if accepted:
+            bookings = alternative
+    for (_, key, room, r, m), amount in bookings:
         left = round(left - amount, 2)
         alloc.append(dict(**key, allocation_usd=amount))
         a = r["ad"]
@@ -670,22 +696,38 @@ def plan(q):
             brain.errors.append("experiment encoder unavailable")
             decision = "rollout"
             steps.append(dict(action=decision, scores={decision: 1}, fallback=True))
-    requirements = []
-    if re.search(
-        r"follow-up|new creative|new ad|propose a next edit|how would you test|what to test next|next creative test",
-        question,
-        re.I,
-    ):
-        requirements.append("explicit experiment request")
-    if re.search(r"(?:per|for each) arm", " ".join([question, *notes]), re.I):
-        requirements.append("arm pricing provided")
-    proposed = bool(groups and (decision == "experiment" or requirements))
+    requirements = experiment_requirements(question, notes)
+    supported = False
+    if decision == "experiment" and not requirements and creative_context(question):
+        try:
+            evidence_vote = []
+            supported = (
+                agent.experiment_policy(question, [], evidence_vote) == "experiment"
+            )
+            steps[-1]["intent_check"] = evidence_vote[-1]
+        except Exception:
+            brain.errors.append("intent evidence unavailable")
+    proposed = bool(groups and (requirements or supported))
     steps[-1].update(proposed=proposed, policy_reasons=requirements)
     if proposed:
+        pool = [candidate for candidate, amount in bookings]
         r = next(iter(groups.values()))[0]
-        if alloc:
-            lead = alloc[0]
-            r = groups[lead["ad_variant_id"], lead["scope"]["scope_id"]][0]
+        if pool:
+            r = max(bookings, key=lambda pair: pair[1])[0][3]
+        if re.search(r"opening|footage|timestamp|video", question, re.I):
+            r = next(
+                (
+                    item
+                    for group in groups.values()
+                    for item in group
+                    if item["segments"]
+                    and (
+                        not pool
+                        or item["ad"]["ad_id"] in {c[1]["ad_variant_id"] for c in pool}
+                    )
+                ),
+                r,
+            )
         a = r["ad"]
         aid = a["ad_id"]
         s = r["scope"]

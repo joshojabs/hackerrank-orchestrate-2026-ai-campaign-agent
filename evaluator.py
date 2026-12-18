@@ -486,7 +486,7 @@ def audit_test_cost(q, p, rs, issues):
     prices = set()
     fees = set()
     for amount, description in re.findall(r"\$(\d+(?:\.\d+)?)([^.$]+)", text):
-        if re.match(r"\s+(?:of media )?(?:per arm|for each arm)", description, re.I):
+        if re.match(r"[ -]+(?:of media )?(?:per|for each)[ -]arm\b", description, re.I):
             prices.add(float(amount))
         if re.match(r"\s+(?:once|setup fee)", description, re.I):
             fees.add(float(amount))
@@ -604,6 +604,13 @@ def audit_actions(t, issues):
     proposed = any(c["status"] == "proposed" for c in t["plan"]["comparisons_json"])
     if proposed and actions[-1] != "experiment" and not steps[-1]["policy_reasons"]:
         issues.append("unexplained experiment override")
+    if (
+        proposed
+        and not steps[-1]["policy_reasons"]
+        and "intent_check" in steps[-1]
+        and steps[-1]["intent_check"]["action"] != "experiment"
+    ):
+        issues.append("unsupported discretionary test")
     if proposed != steps[-1]["proposed"]:
         issues.append("experiment trace mismatch")
     ranked = tools["rank"]["candidates"]
@@ -667,32 +674,58 @@ def audit_actions(t, issues):
             ):
                 issues.append("invalid model lead")
             else:
-                ranked = [ranked[i], *ranked[:i], *ranked[i + 1 :]]
-    left = round(float(t["request"]["budget_usd"]) * 100)
-    used = defaultdict(int)
-    expected = []
-    for a in ranked:
-        aid, sid = key(a)
-        r = next(
-            r
-            for r in records
-            if r["scope"]["scope_id"] == sid
-            and r["ad"]["ad_id"] == aid
-            and "assessment" in r
-        )
-        cap = r["scope"]["max_spend_usd"]
-        amount = min(
-            left,
-            round(100 * r["assessment"]["room"]),
-            round(100 * cap) - used[sid] if cap is not None else left,
-        )
-        if amount > 0:
-            expected.append((key(a), amount))
-            used[sid] += amount
-            left -= amount
-            question = t["request"]["question"].lower()
-            if "no partial" in question or "full-budget alternatives" in question:
-                break
+                if tools["rank"]["method"] != "economic":
+                    ranked = [ranked[i], *ranked[:i], *ranked[i + 1 :]]
+
+    def replay(order):
+        left = round(float(t["request"]["budget_usd"]) * 100)
+        used = defaultdict(int)
+        expected = []
+        yields = []
+        for a in order:
+            aid, sid = key(a)
+            r = next(
+                r
+                for r in records
+                if r["scope"]["scope_id"] == sid
+                and r["ad"]["ad_id"] == aid
+                and "assessment" in r
+            )
+            cap = r["scope"]["max_spend_usd"]
+            amount = min(
+                left,
+                round(100 * r["assessment"]["room"]),
+                round(100 * cap) - used[sid] if cap is not None else left,
+            )
+            if amount > 0:
+                if tools["rank"]["method"] == "posterior":
+                    observed = [
+                        v
+                        for v in records
+                        if v["ad"]["ad_id"] == aid and v["scope"]["scope_id"] == sid
+                    ]
+                    rate = sum(v["outcome"]["count"] for v in observed) / sum(
+                        v["delivery"]["spend_usd"] for v in observed
+                    )
+                    yields.append(rate * (amount / 100))
+                expected.append((key(a), amount))
+                used[sid] += amount
+                left -= amount
+                question = t["request"]["question"].lower()
+                if "no partial" in question or "full-budget alternatives" in question:
+                    break
+        return expected, math.fsum(yields)
+
+    expected, projected = replay(ranked)
+    original, baseline = replay(tools["rank"]["candidates"])
+    check = tools["rank"].get("yield_check")
+    if ranked is not tools["rank"]["candidates"] or check:
+        if check != dict(
+            original=baseline, proposed=projected, accepted=projected >= baseline
+        ):
+            issues.append("invalid allocation yield check")
+        if projected < baseline:
+            expected = original
     if expected != [
         (key(a), round(a["allocation_usd"] * 100))
         for a in t["plan"]["allocations_json"]

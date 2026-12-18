@@ -86,9 +86,86 @@ def design_focus(question):
     return best[1], best[2]
 
 
+def requested_edit(question, copy, segments, media):
+    """Resolve concrete edit instructions before retrieving a general design."""
+    text = question.casefold()
+    if (
+        segments
+        and re.search(r"\b(opening|first shot|intro)\b", text)
+        and "crop" not in text
+    ):
+        later = [
+            v
+            for v in segments
+            if v["segment_start_ms"] > 0 and v["playbacks_at_start"] > 0
+        ]
+        if later:
+            clip = max(later, key=lambda v: v["cta_clicks"] / v["playbacks_at_start"])
+            start, end = clip["segment_start_ms"] / 1000, clip["segment_end_ms"] / 1000
+            clicks, starts = clip["cta_clicks"], clip["playbacks_at_start"]
+            change = (
+                f"Open with the existing {start:g}–{end:g}s shot. It received {clicks} CTA clicks "
+                f"from {starts} starts ({100*clicks/starts:.2f} per 100). This motivates a test only."
+            )
+            return "video opening", change, ["footage", "copy", "duration", "audio"]
+    count = re.search(
+        r"\b(?:single|one)[ -]([a-z]+) (?:framing|composition|shot|layout|image)\b",
+        text,
+    )
+    if count and media:
+        noun = count[1]
+        return (
+            f"{noun} count",
+            f"Show two instances of the same {noun} instead of one. Preserve the original scale and angle.",
+            ["background", "lighting", "copy", "camera angle"],
+        )
+    if re.search(r"\b(?:verification|verify|validate|confirmation)\b", text):
+        sentences = re.split(r"(?<=[.!?])\s+", copy.strip())
+        for idx, sentence in enumerate(sentences):
+            if re.search(
+                r"\b(check|confirm|verify|validate|compare)\b", sentence, re.I
+            ):
+                ordinal = (
+                    ["first", "second", "third"][idx] if idx < 3 else f"number {idx+1}"
+                )
+                revised = re.sub(
+                    r"\b(check|confirm|verify|validate) (?:the |your )?(result|output)\b",
+                    r"compare the \2 with the expected outcome",
+                    sentence,
+                    flags=re.I,
+                )
+                if revised != sentence:
+                    return (
+                        f"{ordinal} sentence of the copy",
+                        f"Replace “{sentence}” with “{revised}”",
+                        ["other sentences", "media"],
+                    )
+    if re.search(r"\b(delivery|shipping)[ -](?:message|copy|wording|claim)\b", text):
+        return (
+            "delivery copy",
+            "Test the line “Check delivery options for your address before ordering.” Use verified availability and avoid any unapproved price promise.",
+            ["media", "other copy", "price"],
+        )
+    if re.search(r"\b(?:write|draft|revise)\b[^.?!]*\bsentence\b", text):
+        action = re.search(r"\bwhen to ([a-z]+ [^,.?!]{2,60}?)(?: and |[.,?!])", text)
+        goal = re.search(
+            r"\b(?:submit|complete|finish) (?:the |a |your )?(?:first )?([a-z]+)", text
+        )
+        if action and goal:
+            return (
+                "primary copy",
+                f"Test the line “{action[1][0].upper()+action[1][1:]} before you submit your {goal[1]}.”",
+                ["media", "other copy"],
+            )
+    return None
+
+
 def experiment(question, ad, segments):
     element, goal = design_focus(question)
     copy = ad.get("ad_copy") or ""
+    direct = requested_edit(question, copy, segments, ad.get("media_path"))
+    if direct:
+        return direct
     if element in ("opening scene", "overlay timing") and ".mp4" not in (
         ad.get("media_path") or ""
     ):
@@ -120,3 +197,32 @@ def experiment(question, ad, segments):
             + "”"
         )
     return element, change, fixed
+
+
+def experiment_requirements(question, notes):
+    """Identify design instructions without interpreting measurement tests as ad tests."""
+    reasons = []
+    if re.search(
+        r"\b(?:follow-up|new creative|new ad|how would you test|what to test next|next creative test)\b|\b(?:propose|recommend|draft|design|sketch|write|specify|create)\b[^.?!]{0,105}\b(?:test|testable|experiment|edit|variant|A/B)\b",
+        question,
+        re.I,
+    ):
+        reasons.append("explicit experiment request")
+    if re.search(
+        r"\$\d+(?:\.\d+)?[ -]+(?:of media )?(?:per|for each)[ -]arm\b",
+        " ".join([question, *notes]),
+        re.I,
+    ):
+        reasons.append("arm pricing provided")
+    return reasons
+
+
+def creative_context(question):
+    """Require a creative subject for discretionary experiments."""
+    return bool(
+        re.search(
+            r"\b(?:creative|headline|copy|call to action|CTA|framing|opening|caption|imagery|overlay|slogan|message|script|footage|A/B|experiment|redesign|edit)\b",
+            question,
+            re.I,
+        )
+    )
