@@ -16,12 +16,11 @@ def price(q, ad, cap):
         + r"(?!\w)"
     )
     terms = re.findall(pattern, q["question"], re.I)
-    if not terms:
-        terms = re.findall(
-            r"contribution\s+(?:is\s+)?\$([0-9]+(?:\.\d+)?)",
-            cap.get("reason", ""),
-            re.I,
-        )
+    terms += re.findall(
+        r"contribution\s+(?:is\s+)?\$([0-9]+(?:\.\d+)?)",
+        cap.get("reason", ""),
+        re.I,
+    )
     if not terms and q.get("outcome_value_usd") not in ("", None):
         terms = [str(q["outcome_value_usd"])]
     rates = {Decimal(v) for v in terms}

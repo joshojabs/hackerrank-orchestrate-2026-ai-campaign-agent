@@ -1,3 +1,4 @@
+import planner
 from review import outcome_summary
 from review import cta, window, comparison_source, contrast, test_verdict
 from decisions import price, experiment
@@ -5,7 +6,7 @@ import csv, json, sqlite3, re, math, os
 from collections import defaultdict
 from pathlib import Path
 from datetime import date, timedelta, datetime
-from sklearn.feature_extraction.text import TfidfVectorizer
+import agent
 from scipy.stats import gamma
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, Response
@@ -56,25 +57,6 @@ briefs = {}
 for file in sorted((DATA / "campaign_briefs").glob("*.md")):
     s = file.read_text()
     briefs[re.search(r"campaign_\d+", s)[0]] = s
-# Learn which questions call for a test from worked designs, never their funding answers.
-worked = {r["case_id"]: r for r in rows("sample_output")}
-vector = TfidfVectorizer(ngram_range=(1, 2), stop_words="english")
-X = vector.fit_transform([r["question"] for r in samples])
-labels = [
-    any(
-        a["status"] == "proposed"
-        for a in json.loads(worked[r["case_id"]]["comparisons_json"])
-    )
-    for r in samples
-]
-
-
-def intent(question):
-    scores = (X @ vector.transform([question]).T).toarray().ravel()
-    top = scores.argsort()[-3:]
-    return round(
-        float(sum(scores[i] * labels[i] for i in top) / (sum(scores[top]) or 1)), 4
-    )
 
 
 def visible(t, d, q):
@@ -88,54 +70,184 @@ def latest(rs):
     return rs[-1] if rs else {}
 
 
-def evidence(q):
-    for s in scopes[q["case_id"]]:
-        sid = s["scope_id"]
-        for d in deliveries.get(sid, []):
-            if d["delivery_date"] > q["as_of"]:
-                continue
-            aid = d["ad_id"]
-            a = ads[aid]
+def evidence(q, steps, brain=None):
+    records = [
+        dict(scope=s, delivery=d, ad=ads[d["ad_id"]], segments=[], tests=[])
+        for s in scopes[q["case_id"]]
+        for d in deliveries.get(s["scope_id"], [])
+        if d["delivery_date"] <= q["as_of"]
+    ]
+    menu = {
+        "outcomes": "Check fulfilled orders, qualifying outcomes, success event and cost per conversion",
+        "guardrail": "Check the client limit on cancellations returns and secondary rates",
+        "terms": "Check budget, placement terms, eligibility and maximum spend",
+        "comparisons": "Compare past tests, control groups, ad variants and creative changes",
+    }
+    required = set(menu)
+    context = []
+    while menu:
+        if not required:
+            menu["finish"] = (
+                "Choose which ads to fund, split the remaining budget and calculate cost per outcome."
+            )
+        if brain and not brain.disabled and required:
+            action = next(a for a in menu if a in required)
+            steps.append(dict(action=action, scores={action: 1}, mandatory=True))
+        else:
+            action = (
+                brain.ask(
+                    "Select evidence to inspect or finish.",
+                    menu,
+                    " ".join(context)[-420:],
+                )
+                if brain
+                else None
+            )
+            if action:
+                steps.append(
+                    dict(
+                        action=action,
+                        scores=brain.events[-1]["scores"],
+                        observations=list(context),
+                    )
+                )
+            else:
+                try:
+                    action = agent.select(q["question"], menu, context, steps)
+                except Exception:
+                    if brain:
+                        brain.errors.append("encoder unavailable")
+                    action = next(iter(menu))
+                    steps.append(dict(action=action, scores={action: 1}, fallback=True))
+        if action == "finish":
+            break
+        del menu[action]
+        required.discard(action)
+        ids = []
+        for r in records:
+            d = r["delivery"]
             did = d["delivery_id"]
-            o = visible("outcome_reports", did, q)
-            valid = [
-                r
-                for r in o
-                if r["stage"] == "outcome"
-                and r["event"] == q["success_event"]
-                and "operational" not in (r["measurement_definition"] or "").lower()
-            ]
-            signed = [
-                r
-                for r in valid
-                if "signed" in (r["measurement_definition"] or "").lower()
-            ]
-            sec = [
-                r
-                for r in visible("secondary_reports", did, q)
-                if r["metric"] == q["secondary_metric"]
-            ]
-            caps = [
-                r
-                for r in limits.get(sid, [])
-                if r["ad_id"] == aid
-                and max(r["effective_on"], r["reported_on"]) <= q["as_of"]
-            ]
-            cap = max(
-                caps, key=lambda r: (r["effective_on"], r["reported_on"]), default={}
+            sid = d["scope_id"]
+            if action == "outcomes":
+                history = visible("outcome_reports", did, q)
+                valid = [
+                    v
+                    for v in history
+                    if v["stage"] == "outcome"
+                    and v["event"] == q["success_event"]
+                    and "operational" not in (v["measurement_definition"] or "").lower()
+                ]
+                signed = [
+                    v
+                    for v in valid
+                    if "signed" in (v["measurement_definition"] or "").lower()
+                ]
+                r["outcome"] = latest(signed or valid)
+                r["history"] = (
+                    history
+                    if did in q["question"] or r["ad"]["ad_source"] == "peer"
+                    else valid
+                )
+                if len(r["history"]) < len(history):
+                    menu["funnel"] = (
+                        "Compare clicks, upstream funnel events and alternate definitions with final results"
+                    )
+                ids.extend(v["report_id"] for v in r["history"])
+            elif action == "funnel":
+                r["history"] = visible("outcome_reports", did, q)
+                ids.extend(v["report_id"] for v in r["history"])
+            elif action == "guardrail":
+                sec = [
+                    v
+                    for v in visible("secondary_reports", did, q)
+                    if v["metric"] == q["secondary_metric"]
+                ]
+                r.update(secondary=latest(sec), secondary_history=sec)
+                ids.extend(v["report_id"] for v in sec)
+            elif action == "terms":
+                caps = [
+                    v
+                    for v in limits.get(sid, [])
+                    if v["ad_id"] == d["ad_id"]
+                    and max(v["effective_on"], v["reported_on"]) <= q["as_of"]
+                ]
+                cap = max(
+                    caps,
+                    key=lambda v: (v["effective_on"], v["reported_on"]),
+                    default={},
+                )
+                r["limit"] = cap
+                r["segments"] = visible("video_segment_metrics", did, q)
+                if cap:
+                    ids.append(cap["limit_id"])
+                if r["ad"]["media_path"]:
+                    menu["media"] = (
+                        "Inspect creative images, video frames, opening copy, product crop, CTA and on-screen text"
+                    )
+                    if "trafficking handoff" in cap.get(
+                        "reason", ""
+                    ) or "second" in cap.get("reason", ""):
+                        required.add("media")
+            elif action == "comparisons":
+                r["tests"] = visible("ab_tests", did, q)
+                ids.extend(v["comparison_id"] for v in r["tests"])
+            elif action == "media" and r["ad"]["media_path"]:
+
+                start = min((v["segment_start_ms"] for v in r["segments"]), default=0)
+                r["ocr"] = ""
+                try:
+                    r["ocr"] = inspect_media(r["ad"]["media_path"], start)
+                    if "trafficking handoff" in r["limit"].get("reason", ""):
+                        import vision
+
+                        vision.match(r)
+                        if "visual" not in r:
+                            raise ValueError("No usable frame")
+                except Exception as exc:
+                    r["media_error"] = type(exc).__name__
+                    if brain:
+                        brain.errors.append("media unavailable " + did)
+                ids.append(did)
+        steps[-1]["sources"] = sorted(set(ids))
+        if action == "media":
+            context.append("Media " + str([r.get("ocr", "")[:60] for r in records]))
+        if action == "funnel":
+            context.append(
+                "Funnel "
+                + str(
+                    [
+                        (v["event"], v["count"])
+                        for r in records
+                        for v in r["history"]
+                        if v["stage"] == "funnel"
+                    ]
+                )[:160]
             )
-            yield dict(
-                scope=s,
-                delivery=d,
-                ad=a,
-                outcome=latest(signed or valid),
-                secondary=latest(sec),
-                history=o,
-                secondary_history=sec,
-                limit=cap,
-                tests=visible("ab_tests", did, q),
-                segments=visible("video_segment_metrics", did, q),
+        if action == "terms":
+            context.append(
+                " ".join(dict.fromkeys(r["limit"].get("reason", "") for r in records))[
+                    :240
+                ]
             )
+        if action == "outcomes":
+            context.append(
+                f"{q['success_event']} counts "
+                + str([r["outcome"].get("count") for r in records])
+            )
+        if action == "comparisons" and ids:
+            context.append("Past creative tests available")
+    if brain:
+        for r in records:
+            if (
+                "trafficking handoff" in r["limit"].get("reason", "")
+                and "visual" not in r
+                and not r.get("media_error")
+            ):
+                r["media_error"] = "missing asset"
+                brain.errors.append(
+                    "missing placement asset " + r["delivery"]["delivery_id"]
+                )
+    return records
 
 
 def status(rs, k, q):
@@ -281,7 +393,9 @@ def feasibility(test, text, left, q):
 
 
 def plan(q):
-    records = list(evidence(q))
+    steps = []
+    brain = planner.Planner(q, briefs[q["campaign_id"]])
+    records = evidence(q, steps, brain)
     refs = {}
     groups = defaultdict(list)
     tests = defaultdict(lambda: defaultdict(list))
@@ -328,10 +442,6 @@ def plan(q):
         if cap:
             refs[cap["limit_id"]] = cap["reason"]
             notes.append(cap["reason"])
-        if "trafficking handoff" in cap.get("reason", ""):
-            import vision
-
-            vision.match(r)
         for t in r["tests"]:
             tests[t["comparison_id"]][t["arm_id"]].append((r, t))
         if a["ad_source"] == "campaign" and a["campaign_id"] == q["campaign_id"]:
@@ -402,7 +512,7 @@ def plan(q):
         path = a["media_path"]
         start = min((v["segment_start_ms"] for v in segments), default=0)
         end = max((v["segment_end_ms"] for v in segments), default=0)
-        media = inspect_media(path, start) if path else ""
+        media = r.get("ocr", "")
         if segments:
             media = f"[{start/1000:g}s–{end/1000:g}s] " + media
             for v in segments:
@@ -414,6 +524,13 @@ def plan(q):
             refs[aid] += " · " + r["visual"]["description"]
         duration = re.search(r"maximum (\d+)-second", cap.get("reason", ""))
         fails = []
+        if any(
+            i.get("media_error")
+            and "trafficking handoff" in i["limit"].get("reason", "")
+            and i["scope"]["scope_id"] == sid
+            for i in records
+        ):
+            fails.append("visual clearance unavailable")
         if "visual" in r:
             v = r["visual"]
             refs[
@@ -453,9 +570,9 @@ def plan(q):
         else:
             choices.append((score, key, room, r, m))
     used = defaultdict(float)
-    for score, key, room, r, m in sorted(
-        choices, key=lambda x: (-x[0], -x[3]["assessment"]["lower_rate"])
-    ):
+    fixed = block or objective == "net_value"
+    ranked = agent.rank(choices, fixed, steps)
+    for score, key, room, r, m in brain.choose_lead(ranked, fixed):
         if left <= 0:
             break
         sid = key["scope"]["scope_id"]
@@ -524,18 +641,51 @@ def plan(q):
                 + " Attribute differences to the full versions unless the design isolates one edit.",
             )
         )
-    prob = intent(question)
-    if groups and (
-        prob > 0.46
-        or re.search(r"\btest\b|follow-up|new creative|new ad", question, re.I)
-        or "per arm" in " ".join(notes)
-        or not alloc
-    ):
-        r = (
-            choices
-            and max(choices, key=lambda x: x[0])[3]
-            or next(iter(groups.values()))[0]
+    observations = [
+        f"{len(alloc)} funded placements, {left} dollars available",
+        *notes[:1],
+    ]
+    decision = brain.ask(
+        "Choose creative strategy.",
+        {
+            "rollout": "Keep existing versions. Report prior comparisons only.",
+            "experiment": "Recommend a new controlled creative test.",
+        },
+        " ".join(observations)[:180]
+        + " "
+        + str([r.get("ocr", "")[:60] for r in records]),
+    )
+    if decision:
+        steps.append(
+            dict(
+                action=decision,
+                scores=brain.events[-1]["scores"],
+                observations=observations,
+            )
         )
+    else:
+        try:
+            decision = agent.experiment_policy(question, observations, steps)
+        except Exception:
+            brain.errors.append("experiment encoder unavailable")
+            decision = "rollout"
+            steps.append(dict(action=decision, scores={decision: 1}, fallback=True))
+    requirements = []
+    if re.search(
+        r"follow-up|new creative|new ad|propose a next edit|how would you test|what to test next|next creative test",
+        question,
+        re.I,
+    ):
+        requirements.append("explicit experiment request")
+    if re.search(r"(?:per|for each) arm", " ".join([question, *notes]), re.I):
+        requirements.append("arm pricing provided")
+    proposed = bool(groups and (decision == "experiment" or requirements))
+    steps[-1].update(proposed=proposed, policy_reasons=requirements)
+    if proposed:
+        r = next(iter(groups.values()))[0]
+        if alloc:
+            lead = alloc[0]
+            r = groups[lead["ad_variant_id"], lead["scope"]["scope_id"]][0]
         a = r["ad"]
         aid = a["ad_id"]
         s = r["scope"]
@@ -614,7 +764,15 @@ def plan(q):
             ],
         )
     )
-    return dict(request=q, brief=brief, records=records, test_intent=prob, plan=result)
+    return dict(
+        request=q,
+        brief=brief,
+        records=records,
+        agent_steps=steps,
+        model_events=brain.events,
+        degraded=brain.errors,
+        plan=result,
+    )
 
 
 from evaluator import evaluate
@@ -683,7 +841,7 @@ def canonical(a):
 
 
 def batch():
-    import vision  # Batch runs always report vision usage.
+    import sys
 
     with lock:
         E.mkdir(exist_ok=True)
@@ -745,14 +903,23 @@ def batch():
 
         ocr_count = media.ocr_count
 
+        vision = sys.modules.get("vision")
         usage = (
-            vision.tokens,
-            vision.encode.cache_info().misses,
-            vision.frames.cache_info().misses,
+            (
+                vision.tokens,
+                vision.encode.cache_info().misses,
+                vision.frames.cache_info().misses,
+            )
+            if vision
+            else (0, 0, 0)
         )
+        llm_tokens, llm_calls = planner.tokens, planner.calls
         from decisions import design_focus
 
         designs = design_focus.cache_info().misses
+        worked = {r["case_id"]: r for r in rows("sample_output")}
+        policy_tokens = agent.tokens
+        calls = agent.embed.cache_info().misses
         matches = sum(
             canonical(plan(q)["plan"]["allocations_json"])
             == canonical(json.loads(worked[q["case_id"]]["allocations_json"]))
@@ -764,7 +931,7 @@ def batch():
         (E / "evaluation.md").write_text("\n".join(report) + "\n")
         (E / "usage_report.md").write_text(f"""# Final batch usage
 
-{len(requests)} scored requests. Local scikit-learn TF-IDF nearest-neighbor inference, {len(requests)} intent queries and {designs} distinct experiment design queries. Local Tesseract English LSTM OCR, {ocr_count} image/frame calls. SciPy Gamma-Poisson estimates are analytic. No hosted API or generative language model calls. Local Xenova CLIP ViT-B/32 quantized ONNX: {usage[1]} text calls, {usage[2]} vision batches, {usage[0]} input text tokens, zero generated tokens. OCR and retrieval have no language-model tokens. Overall {usage[0]} text tokens, {usage[0]/len(requests):.3f} per request, $0 total and $0 per request. Local compute excluded. Sample validation excluded.
+{len(requests)} scored requests. Mode {os.getenv("LEDGER_MODE","instruction")}. MiniLM made {calls} local encoder calls on {policy_tokens} tokens. TF-IDF performed design retrieval and {designs} distinct experiment design queries. Local Tesseract English LSTM OCR, {ocr_count} image/frame calls. SciPy Gamma-Poisson estimates are analytic. Local Qwen processed {llm_tokens} uncached prompt tokens and selected {llm_calls} action tokens. No hosted calls. Local Xenova CLIP ViT-B/32 quantized ONNX: {usage[1]} text calls, {usage[2]} vision batches, {usage[0]} input text tokens, zero CLIP generated tokens. OCR and retrieval have no language-model tokens. Overall {usage[0]+policy_tokens+llm_tokens+llm_calls} text tokens, {(usage[0]+policy_tokens+llm_tokens+llm_calls)/len(requests):.3f} per request, $0 total and $0 per request. Local compute excluded. Sample validation excluded.
 """)
         print(report[-1])
 

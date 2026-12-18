@@ -4,7 +4,7 @@ from io import BytesIO
 import subprocess, os, re
 from functools import lru_cache
 
-DATA = Path(__file__).resolve().parents[1] / "dataset"
+DATA = (Path(__file__).resolve().parents[1] / "dataset").resolve()
 
 ocr_count = 0
 
